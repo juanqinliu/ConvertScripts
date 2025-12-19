@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Excel 转 TXT 工具 (题库转换)</title>
+    <script src="https://unpkg.com/xlsx/dist/xlsx.full.min.js"></script>
+    <style>
+        :root {
+            --primary-color: #2563eb;
+            --bg-color: #f8fafc;
+            --card-bg: #ffffff;
+            --text-color: #1e293b;
+            --border-color: #e2e8f0;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+
+        .container {
+            background-color: var(--card-bg);
+            padding: 2rem;
+            border-radius: 1rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            width: 100%;
+            max-width: 600px;
+            text-align: center;
+        }
+
+        h1 {
+            font-size: 1.5rem;
+            font-weight: 700;
+            margin-bottom: 1.5rem;
+            color: var(--text-color);
+        }
+
+        .upload-area {
+            border: 2px dashed var(--border-color);
+            border-radius: 0.5rem;
+            padding: 2rem;
+            margin-bottom: 1.5rem;
+            transition: border-color 0.3s;
+            cursor: pointer;
+            position: relative;
+        }
+
+        .upload-area:hover {
+            border-color: var(--primary-color);
+        }
+
+        input[type="file"] {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            top: 0;
+            left: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+
+        .btn {
+            background-color: var(--primary-color);
+            color: white;
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            border: none;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.2s;
+            width: 100%;
+            font-size: 1rem;
+        }
+
+        .btn:hover {
+            background-color: #1d4ed8;
+        }
+
+        .btn:disabled {
+            background-color: #94a3b8;
+            cursor: not-allowed;
+        }
+
+        #status {
+            margin-top: 1rem;
+            font-size: 0.9rem;
+            color: #64748b;
+            white-space: pre-wrap;
+            text-align: left;
+            max-height: 200px;
+            overflow-y: auto;
+            background: #f1f5f9;
+            padding: 10px;
+            border-radius: 0.5rem;
+            display: none;
+        }
+
+        .download-link {
+            display: block;
+            margin-top: 1rem;
+            color: var(--primary-color);
+            text-decoration: none;
+            font-weight: 600;
+        }
+
+        .download-link:hover {
+            text-decoration: underline;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <h1>📄 Excel 转 TXT 工具</h1>
+        <p style="margin-bottom: 1.5rem; color: #64748b;">支持手机和电脑，请上传 .xlsx 文件</p>
+
+        <div class="upload-area">
+            <span id="file-label">点击或拖拽上传文件</span>
+            <input type="file" id="fileInput" accept=".xlsx, .xls">
+        </div>
+
+        <button class="btn" id="convertBtn" disabled>开始转换</button>
+
+        <div id="status"></div>
+        <a id="downloadLink" class="download-link" style="display: none;">📥 下载转换后的 TXT 文件</a>
+    </div>
+
+    <script>
+        const fileInput = document.getElementById('fileInput');
+        const fileLabel = document.getElementById('file-label');
+        const convertBtn = document.getElementById('convertBtn');
+        const statusDiv = document.getElementById('status');
+        const downloadLink = document.getElementById('downloadLink');
+
+        let selectedFile = null;
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                selectedFile = e.target.files[0];
+                fileLabel.textContent = `已选择: ${selectedFile.name}`;
+                convertBtn.disabled = false;
+                statusDiv.style.display = 'none';
+                downloadLink.style.display = 'none';
+            }
+        });
+
+        convertBtn.addEventListener('click', () => {
+            if (!selectedFile) return;
+            processFile(selectedFile);
+        });
+
+        function log(message) {
+            statusDiv.style.display = 'block';
+            statusDiv.textContent += message + '\n';
+            statusDiv.scrollTop = statusDiv.scrollHeight;
+        }
+
+        function clearLog() {
+            statusDiv.textContent = '';
+            statusDiv.style.display = 'none';
+        }
+
+        // Helper: Find column index by keywords (fuzzy match)
+        function findColumnByKeywords(row, keywords) {
+            if (!row || !Array.isArray(row)) return -1;
+            for (let i = 0; i < row.length; i++) {
+                const colStr = (row[i] || "").toString().toLowerCase().trim();
+                for (const keyword of keywords) {
+                    if (colStr.includes(keyword.toLowerCase())) {
+                        return i;
+                    }
+                }
+            }
+            return -1;
+        }
+
+        // Helper: Find header row index by scanning rows
+        function findHeaderRow(jsonData) {
+            for (let i = 0; i < jsonData.length; i++) {
+                const row = jsonData[i];
+                if (!row || row.length === 0) continue;
+                const firstCell = (row[0] || "").toString().toLowerCase();
+                if (firstCell.includes("*题目") || firstCell.includes("题目") || firstCell.includes("*题目标题") || firstCell.includes("题目标题")) {
+                    return i;
+                }
+            }
+            return 0; // Default to 0 if not found
+        }
+
+        async function processFile(file) {
+            clearLog();
+            log("正在读取文件...");
+            convertBtn.disabled = true;
+            convertBtn.textContent = "处理中...";
+
+            try {
+                const data = await file.arrayBuffer();
+                const workbook = XLSX.read(data);
+
+                const result = [];
+                const stats = {
+                    "单项选择题": 0,
+                    "多项选择题": 0,
+                    "判断题": 0,
+                    "填空题": 0,
+                    "其他": 0
+                };
+
+                log(`开始处理文件: ${file.name}`);
+                log(`包含工作表: ${workbook.SheetNames.join(", ")}`);
+
+                for (const sheetName of workbook.SheetNames) {
+                    // Skip instruction sheets
+                    if (sheetName.includes("说明") || sheetName === "Sheet1") continue;
+
+                    // Removed strict "四季度" filter to match convert.py
+                    // if (!sheetName.includes("四季度")) continue;
+
+                    const worksheet = workbook.Sheets[sheetName];
+                    // header: 1 means array of arrays
+                    const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+
+                    if (jsonData.length === 0) {
+                        log(`跳过空工作表: ${sheetName}`);
+                        continue;
+                    }
+
+                    // --- Header Detection Logic (Ported from convert.py) ---
+                    let headerRowIdx = -1;
+                    let headerRow = [];
+                    let startRow = 0;
+                    let headerInColumns = false;
+
+                    // Check if the first row (index 0) is the header
+                    if (jsonData.length > 0) {
+                        const firstRow = jsonData[0];
+                        const colQIdx = findColumnByKeywords(firstRow, ["*题目", "题目", "题干", "*题目标题", "题目标题"]);
+                        const colAIdx = findColumnByKeywords(firstRow, ["*参考答案", "参考答案", "*答案", "答案"]);
+
+                        if (colQIdx !== -1 && colAIdx !== -1) {
+                            if (colQIdx !== colAIdx) {
+                                headerInColumns = true;
+                            }
+                        } else if (colQIdx !== -1) {
+                            // Check length to avoid matching long instruction text
+                            if ((firstRow[colQIdx] || "").toString().length < 50) {
+                                headerInColumns = true;
+                            }
+                        }
+                    }
+
+                    if (headerInColumns) {
+                        headerRow = jsonData[0];
+                        startRow = 0; // Data starts from index 0? 
+                        // Wait, if index 0 is header, data usually starts from index 1.
+                        // In pandas, if header=0, df.columns is row 0, and data starts from row 1 (which becomes index 0 in df).
+                        // In XLSX.utils.sheet_to_json(header:1), row 0 is just row 0.
+                        // So if row 0 is header, data starts at row 1.
+                        startRow = 1;
+                    } else {
+                        headerRowIdx = findHeaderRow(jsonData);
+                        if (headerRowIdx >= jsonData.length) {
+                            log(`跳过工作表 ${sheetName}: 表头行索引超出范围`);
+                            continue;
+                        }
+                        headerRow = jsonData[headerRowIdx];
+                        startRow = headerRowIdx + 1;
+                    }
+
+                    // --- Column Detection ---
+                    let questionCol = findColumnByKeywords(headerRow, ["*题目", "题目", "题干", "*题目标题", "题目标题"]);
+                    let answerCol = findColumnByKeywords(headerRow, ["*参考答案", "参考答案", "*答案", "答案"]);
+
+                    let fillTypeCol = -1;
+                    if (sheetName.includes("填空")) {
+                        fillTypeCol = findColumnByKeywords(headerRow, ["填空类型", "*填空类型"]);
+                    }
+
+                    // Option Columns
+                    const optionColIndices = [];
+                    for (let i = 0; i < headerRow.length; i++) {
+                        const colName = (headerRow[i] || "").toString().trim();
+                        if (colName.includes("选项")) {
+                            optionColIndices.push(i);
+                        }
+                    }
+
+                    // Defaults
+                    if (questionCol === -1) questionCol = 0;
+                    if (answerCol === -1) answerCol = 1;
+
+                    log(`处理工作表: ${sheetName}`);
+                    log(`  题目列索引: ${questionCol}, 答案列索引: ${answerCol}`);
+                    if (fillTypeCol !== -1) log(`  填空类型列索引: ${fillTypeCol}`);
+                    if (optionColIndices.length > 0) log(`  选项列索引: [${optionColIndices.join(", ")}]`);
+
+                    // --- Row Processing ---
+                    let sheetCount = 0;
+                    for (let i = startRow; i < jsonData.length; i++) {
+                        const row = jsonData[i];
+                        if (!row) continue;
+
+                        // Check if question is empty
+                        if (row[questionCol] === undefined || row[questionCol] === null) continue;
+                        const question = row[questionCol].toString().trim();
+                        if (!question) continue;
+
+                        // Get Answer
+                        let answer = "";
+                        if (sheetName.includes("填空") && fillTypeCol !== -1) {
+                            const targetCol = fillTypeCol + 1;
+                            if (row[targetCol]) answer = row[targetCol].toString().trim();
+                        } else {
+                            if (answerCol !== -1 && row[answerCol]) {
+                                answer = row[answerCol].toString().trim();
+                            }
+                            if (answer === "对") answer = "正确";
+                            if (answer === "错") answer = "错误";
+                        }
+
+                        // Get Options
+                        let options = [];
+                        for (const colIdx of optionColIndices) {
+                            if (row[colIdx]) {
+                                const opt = row[colIdx].toString().trim();
+                                if (opt) options.push(opt);
+                            }
+                        }
+
+                        // Special handling for Fill-in-the-blank (if no options found but answer exists)
+                        if (sheetName.includes("填空") && options.length === 0 && answer) {
+                            options = [answer];
+                            answer = "A";
+                        }
+
+                        // Construct Item
+                        const item = {
+                            "a": options.length > 0 ? [options.join("###")] : [],
+                            "ans": answer,
+                            "q": question
+                        };
+
+                        result.push(item);
+                        sheetCount++;
+
+                        // Stats
+                        if (sheetName.includes("单项") || sheetName.includes("单选")) stats["单项选择题"]++;
+                        else if (sheetName.includes("多项") || sheetName.includes("多选")) stats["多项选择题"]++;
+                        else if (sheetName.includes("判断")) stats["判断题"]++;
+                        else if (sheetName.includes("填空")) stats["填空题"]++;
+                        else stats["其他"]++;
+                    }
+                    log(`  已提取 ${sheetCount} 道题目`);
+                }
+
+                // Generate Output
+                // Use custom stringify to ensure key order if needed, but standard JSON.stringify is usually fine.
+                // To strictly match python's json.dumps(sort_keys=True), keys are sorted alphabetically: a, ans, q.
+                const outputLines = result.map(item => {
+                    // Manually sort keys to match Python's sort_keys=True
+                    const sortedItem = {};
+                    Object.keys(item).sort().forEach(key => {
+                        sortedItem[key] = item[key];
+                    });
+                    return JSON.stringify(sortedItem);
+                });
+
+                const outputContent = outputLines.join("\n") + "\n";
+
+                // Create Download
+                const blob = new Blob([outputContent], { type: "text/plain;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+
+                const total = Object.values(stats).reduce((a, b) => a + b, 0);
+                log(`\n📊 转换统计:`);
+                for (const [key, val] of Object.entries(stats)) {
+                    if (val > 0) log(`  ${key}: ${val} 道`);
+                }
+                log(`  总计: ${total} 道题目`);
+
+                downloadLink.href = url;
+                downloadLink.download = selectedFile.name.replace(/\.[^/.]+$/, "") + ".txt";
+                downloadLink.style.display = "block";
+                downloadLink.textContent = `📥 下载 ${downloadLink.download}`;
+
+                log(`\n✅ 转换完成!`);
+
+            } catch (e) {
+                log(`❌ 错误: ${e.message}`);
+                console.error(e);
+            } finally {
+                convertBtn.disabled = false;
+                convertBtn.textContent = "开始转换";
+            }
+        }
+    </script>
+
+</body>
+
+</html>
